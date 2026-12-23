@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Build Transfermarkt peak-value Top100 market value report (xlsx)."""
+"""Build Transfermarkt weighted-average market value Top100 report (xlsx)."""
 
 import argparse
 import csv
@@ -149,6 +149,47 @@ def build_candidates():
     log(f"Candidate pool: {len(candidates)} players (dataset peak >= {CANDIDATE_THRESHOLD/1e6:.0f}M "
         f"+ {len(risers)} live risers from top-5 leagues)")
     return candidates, ds_players, peak, inflation
+
+
+WA_CANDIDATE_TOP_N = 400
+
+
+def build_wa_candidates(top_n=WA_CANDIDATE_TOP_N):
+    """Approximate career weighted-average leaders from the dataset snapshot, for candidate discovery."""
+    valuations_csv = os.path.join(CACHE_DIR, "player_valuations.csv.gz")
+    snaps = {}
+    tail = date(2004, 1, 1)
+    for r in read_gz_csv(valuations_csv):
+        v = r.get("market_value_in_eur")
+        d = r.get("date") or ""
+        if not v or not d:
+            continue
+        v = int(v)
+        if v <= 0:
+            continue
+        snaps.setdefault(r["player_id"], {})[d] = v
+        if d > tail.isoformat():
+            tail = date.fromisoformat(d)
+    out = []
+    for pid, by_date in snaps.items():
+        items = sorted(by_date.items())
+        start = date.fromisoformat(items[0][0])
+        last = date.fromisoformat(items[-1][0])
+        end = tail if (tail - last).days <= 548 else last
+        total = (end - start).days
+        if total <= 0:
+            continue
+        acc = 0
+        for i, (ds, v) in enumerate(items):
+            d0 = date.fromisoformat(ds)
+            d1 = date.fromisoformat(items[i + 1][0]) if i + 1 < len(items) else end
+            acc += v * max(0, (d1 - d0).days)
+        out.append((acc / total, pid))
+    out.sort(key=lambda x: (-x[0], x[1]))
+    out = out[:top_n]
+    log(f"Dataset approx weighted-average top{top_n}: threshold ≈ €{out[-1][0] / 1e6:.1f}M "
+        f"(from {len(snaps)} players with valuations)")
+    return out
 
 
 TOP5_LEAGUES = ["GB1", "ES1", "IT1", "L1", "FR1"]
@@ -571,33 +612,31 @@ def write_excel(records, out_path, inflation, tie_note=""):
     ws4 = wb.create_sheet("说明")
     ws4.column_dimensions["A"].width = 120
     notes = [
-        "德转巅峰身价 Top100 及生涯平均身价",
+        "德转加权平均身价 Top100",
         f"生成日期: {TODAY.isoformat()}",
         "",
         "数据来源:",
-        "1) 候选池: dcaribou/transfermarkt-datasets (快照截至 2026-06-12，取 players / player_valuations 表中历史最高身价 ≥ €40M 的球员)",
+        "1) 候选池: dcaribou/transfermarkt-datasets (快照截至 2026-06-12)：player_valuations 中近似生涯加权平均前 400 的球员 + 历史最高身价 ≥ €40M 的球员",
         "2) 实时档案、身价历史、退役状态: Transfermarkt 官方 JSON 接口 (tmapi.transfermarkt.technology，数据为生成当日最新)",
         "",
         "口径说明:",
-        "1. Top100 选取: 对候选池逐个拉取最新档案，按「巅峰身价」降序取前 100；并列时按当前身价高者优先、再按姓名。"
+        "1. Top100 选取: 对候选池逐个拉取最新身价历史，按「加权平均身价」降序取前 100；并列时按巅峰身价高者优先、再按姓名。"
         + (f" {tie_note}。" if tie_note else ""),
-        "2. 巅峰身价: 该球员历史最高估值，并标注达到该估值的日期。",
-        "3. 当前身价: 现役球员最新估值；退役球员为空。当前身价排名在榜单内现役球员中计算。",
-        "4. 加权平均身价（核心指标）: 按持续时间加权 = Σ(每条估值 × 该估值持续天数) / 总天数。",
+        "2. 加权平均身价（核心指标）: 按持续时间加权 = Σ(每条估值 × 该估值持续天数) / 总天数。",
         "   - 起点: 该球员第一条身价记录日期（只从有身价的年份算起；德转大多数球员记录始于 2004 年前后）。",
         f"   - 终点: 现役球员至 {TODAY.isoformat()}；退役球员至退役日期 retiredSince。",
         "   - 每条估值持续到下一次估值更新；最后一条估值持续至终点。",
+        "3. 巅峰身价: 该球员历史最高估值，并标注达到该估值的日期；「巅峰身价排名」为榜内排名。",
+        "4. 当前身价: 现役球员最新估值；退役球员为空。当前身价排名在榜单内现役球员中计算。",
         "5. 「每年身价」表: 取每年最后一次估值；当年无新估值则沿用上一次；退役后留空。",
         "6. 「原始记录」表: 展示每人全部身价快照，可用于核对加权平均计算。",
-        "7. 汇总表已开启 Excel 筛选：点击表头筛选箭头即可按「巅峰身价」「当前身价」「加权平均身价」等任意列排序。",
+        "7. 汇总表已开启 Excel 筛选：点击表头筛选箭头即可按「加权平均身价」「巅峰身价」「当前身价」等任意列排序。",
         "8. 提示: 德转估值属于评估值；2004 年之前的身价记录较少，早期球员生涯前段可能不在统计区间。",
         "9. 通胀调整（口径对比）: 以「当年身价最高的100名球员的平均身价」作为足球市场身价指数"
         "（「通胀系数」页，取自同一数据集 2004–2026 年每年最后一次估值，2026=1），将历史各年身价换算成 2026 年欧元后再做同样的时长加权；"
         "换算系数 2004 年 ×5.32、2012 年 ×2.48、2018 年 ×1.09。调整后加权平均、排名、排名变化（原排名-新排名，正数=上升）及调整后巅峰见汇总表 Q–T 列。",
-        "10. 注意: 该指数衡量足球市场身价膨胀（2004–2018 年化约 12%，2018 年后约 1–2%），不是欧元 CPI；"
-        "若改用 2%/年 的一般通胀，榜单变化小得多（Mbappé 仅以 €159M 对 €156M 微弱反超 Yamal）。",
-        "11. 若连 Top100 入选也按通胀调整后的巅峰身价重排，榜单约一半会换成 Kaká、Beckham、Xavi、Iniesta 等老一代球员；"
-        "本表仍沿用原 Top100 名单，仅提供口径对比。",
+        "10. 注意: 该指数衡量足球市场身价膨胀（2004–2018 年化约 12%，2018 年后约 1–2%），不是欧元 CPI。",
+        "11. 按通胀调整后巅峰身价重排的 Top100 另见 transfermarkt_top100_inflation_peak_*.xlsx（本表 Q–T 列仅为同一批球员的口径对比）。",
     ]
     for i, line in enumerate(notes, 1):
         c = ws4.cell(row=i, column=1, value=line)
@@ -618,41 +657,40 @@ def main():
     args = parser.parse_args()
 
     candidates, ds_players, peak_ds, inflation = build_candidates()
+    wa_candidates = [pid for _, pid in build_wa_candidates()]
+    pool = sorted(set(candidates) | set(wa_candidates), key=lambda pid: int(pid))
     if args.limit_candidates:
-        candidates = candidates[: args.limit_candidates]
+        pool = pool[: args.limit_candidates]
+    log(f"Candidate pool for weighted-average Top{args.top_n}: {len(pool)} players "
+        f"(peak candidates + top{len(wa_candidates)} dataset approx weighted average)")
 
-    player_cache = fetch_player_records(candidates)
+    player_cache = fetch_player_records(pool)
+    histories = fetch_histories(pool)
 
-    def live_peak(pid):
-        rec = player_cache.get(str(pid)) or {}
-        hv = ((rec.get("marketValueDetails") or {}).get("highest") or {}).get("value")
-        return int(hv) if hv else peak_ds.get(pid, 0)
-
-    def live_current(pid):
-        rec = player_cache.get(str(pid)) or {}
-        _, retired = assignment_info(rec)
-        if retired:
-            return -1
-        cv = ((rec.get("marketValueDetails") or {}).get("current") or {}).get("value")
-        return int(cv) if cv else -1
-
-    ranked = sorted(
-        candidates,
-        key=lambda pid: (-live_peak(pid), -live_current(pid),
-                         (player_cache.get(str(pid)) or {}).get("name") or ""),
-    )
-    top_ids = ranked[: args.top_n]
-    threshold = live_peak(top_ids[-1])
-    tied_all = [p for p in ranked if live_peak(p) == threshold]
-    tied_in = [p for p in top_ids if live_peak(p) == threshold]
-    tie_note = f"本次分数线 €{threshold / 1e6:g}M，共 {len(tied_all)} 人并列，取其中 {len(tied_in)} 人"
-    log(f"Top{args.top_n} peak threshold: €{threshold:,} ({tie_note})")
-    if len(ranked) > args.top_n:
-        nxt = ranked[args.top_n]
-        log(f"Top{args.top_n} boundary check: #{args.top_n + 1} = €{live_peak(nxt):,} "
-            f"({(player_cache.get(str(nxt)) or {}).get('name')})")
-
-    histories = fetch_histories(top_ids)
+    registered = []
+    for pid in pool:
+        rec = player_cache.get(str(pid))
+        mv = histories.get(str(pid))
+        if not rec or not mv:
+            continue
+        try:
+            r = compute_record(pid, rec, mv, {}, ds_players.get(str(pid)), inflation["factors"])
+        except ValueError:
+            continue
+        registered.append(r)
+    registered.sort(key=lambda r: (-r["weighted_avg"], -r["peak"], r["name"]))
+    if len(registered) < args.top_n:
+        raise RuntimeError(f"Only {len(registered)} players with valuation history in candidate pool")
+    top_records = registered[: args.top_n]
+    top_ids = [r["player_id"] for r in top_records]
+    threshold = top_records[-1]["weighted_avg"]
+    tied_all = [r for r in registered if r["weighted_avg"] == threshold]
+    tied_in = [r for r in top_records if r["weighted_avg"] == threshold]
+    tie_note = f"本次第{args.top_n}名分数线 €{threshold:,.0f}，共 {len(tied_all)} 人并列，取其中 {len(tied_in)} 人"
+    log(f"Top{args.top_n} weighted-average threshold: €{threshold:,.0f} ({tie_note})")
+    if len(registered) > args.top_n:
+        nxt = registered[args.top_n]
+        log(f"Top{args.top_n} boundary check: #{args.top_n + 1} = €{nxt['weighted_avg']:,.0f} ({nxt['name']})")
 
     club_ids = set()
     for pid in top_ids:
@@ -668,19 +706,13 @@ def main():
     club_names = fetch_club_names(club_ids)
 
     records = []
-    peak_mismatch = []
     for pid in top_ids:
         rec = player_cache.get(str(pid))
         mv = histories.get(str(pid))
         if not rec or not mv:
             log(f"Skipping {pid}: missing player record or history")
             continue
-        r = compute_record(pid, rec, mv, club_names, ds_players.get(str(pid)), inflation["factors"])
-        if r["peak"] != live_peak(pid):
-            peak_mismatch.append((r["name"], live_peak(pid), r["peak"]))
-        records.append(r)
-    if peak_mismatch:
-        log(f"Peak mismatch profile vs history for {len(peak_mismatch)} players: {peak_mismatch[:5]}")
+        records.append(compute_record(pid, rec, mv, club_names, ds_players.get(str(pid)), inflation["factors"]))
 
     write_excel(records, args.out, inflation, tie_note)
     log("Top 10 by weighted average:")

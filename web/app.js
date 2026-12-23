@@ -286,7 +286,7 @@
   function getColumns() {
     if (!isT3()) {
       return [
-        { key: 'rank', label: '加权排名', sortKey: 'rank', type: 'rank', align: 'center', cls: 'th-center' },
+        { key: 'rank', label: '加权平均排名', sortKey: 'rank', type: 'rank', align: 'center', cls: 'th-center' },
         { key: 'name', label: '球员', sortKey: 'name', type: 'player' },
         { key: 'position', label: '位置', sortKey: 'position', type: 'text', cls: 'col-position' },
         { key: 'club', label: '俱乐部', sortKey: 'club', type: 'text', cls: 'col-club' },
@@ -313,7 +313,7 @@
       { key: 'weightedRankChange', label: '加权排名变化', sortKey: 'weightedRankChange', type: 'change', align: 'right', get: (p) => getRankChange(p) },
       { key: 'weightedRaw', label: '原始加权平均', sortKey: 'weightedRaw', type: 'money', align: 'right', get: (p) => p.weightedAvg },
       { key: 'coverageYears', label: '覆盖年数', sortKey: 'coverageYears', type: 'years', align: 'right', cls: 'col-coverage', get: (p) => p.coverageYears },
-      { key: 'inOriginal', label: '原Top100', sortKey: 'inOriginal', type: 'origin', align: 'center', cls: 'th-center', get: (p) => p.inOriginal },
+      { key: 'inOriginal', label: '巅峰Top100', sortKey: 'inOriginal', type: 'origin', align: 'center', cls: 'th-center', get: (p) => p.inOriginal },
     ];
   }
 
@@ -366,7 +366,7 @@
         value: isT3() ? `新进 ${100 - kept} / 保留 ${kept}` : `${active} 现役 / ${retired} 退役`,
         sub: isT3()
           ? `现役 ${active} · 退役 ${retired} · 分数线 ${fmtMoney(threshold)}`
-          : `巅峰分数线 ${fmtMoney(threshold)} · 覆盖 2004–2026`,
+          : `加权平均分数线 ${fmtMoney(threshold)} · 覆盖 2004–2026`,
         icon: ICONS.layers,
         gold: isT3(),
         text: true,
@@ -690,7 +690,7 @@
       note += ` · 当前为情景模拟（${SCENARIO_LABELS[state.scenario]}）：仅重算身价与榜内排名，Top100 名单不变`;
     }
     els.switchNote.textContent = note;
-    els.tableTitle.textContent = isT3() ? '表3 · 通胀调整巅峰 Top100 排行榜' : '表1 · 原始巅峰 Top100 排行榜';
+    els.tableTitle.textContent = isT3() ? '表3 · 通胀调整巅峰 Top100 排行榜' : '表1 · 加权平均 Top100 排行榜';
     els.tableSubtitle.textContent = ds.description;
   }
 
@@ -1064,7 +1064,7 @@
   function crossLinksHtml(p) {
     const cur = state.dataset;
     const items = [
-      { ds: 't1', label: '表1 原始巅峰', rank: p.ranks.t1 },
+      { ds: 't1', label: '表1 加权平均', rank: p.ranks.t1 },
       { ds: 't3', label: '表3 通胀调整巅峰', rank: p.ranks.t3 },
     ];
     return `<div class="cross-row">${items
@@ -1310,7 +1310,7 @@
     ctx.fillText('德转球员身价榜 · TOP 100', pad, 88);
     ctx.font = `500 22px ${font}`;
     ctx.fillStyle = '#8b9f95';
-    const dsLabel = isT3() ? `表3 · 通胀调整巅峰 Top100${state.scenario !== 'market' ? '（' + SCENARIO_LABELS[state.scenario] + '）' : ''}` : '表1 · 原始巅峰 Top100';
+    const dsLabel = isT3() ? `表3 · 通胀调整巅峰 Top100${state.scenario !== 'market' ? '（' + SCENARIO_LABELS[state.scenario] + '）' : ''}` : '表1 · 加权平均 Top100';
     ctx.textAlign = 'right';
     ctx.fillText(dsLabel, W - pad, 88);
     ctx.textAlign = 'left';

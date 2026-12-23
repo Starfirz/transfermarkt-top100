@@ -79,12 +79,12 @@ def main():
     notes3 = notes_of(wb3["说明"])
     wb3.close()
     notes1 = [
-        "德转球员身价 Top100（原始巅峰口径）",
+        "德转加权平均身价 Top100",
         "数据来源：Transfermarkt 公开数据集快照（截至 2026-06-12）用于候选池，官方 JSON 接口（tmapi.transfermarkt.technology）用于最新档案、身价历史与退役状态。",
-        "1. Top100 选取：候选池为数据集历史最高身价 ≥ €40M 的球员，全部刷新实时档案后按未通胀调整的巅峰身价降序取前 100；并列按当前身价高者优先、再按姓名。",
-        "2. 巅峰身价：该球员历史最高估值，并标注达到该估值的日期。",
-        "3. 当前身价：现役球员最新估值；退役球员为空。当前身价排名在榜单内现役球员中计算。",
-        "4. 加权平均身价（核心指标）：按持续时间加权 = Σ(每条估值 × 该估值持续天数) / 总天数。起点为第一条有效身价记录日期，现役至数据生成日，退役至退役日期；每条估值持续到下一次更新，最后一条持续至终点。",
+        "1. Top100 选取：候选池为数据集中近似生涯加权平均前 400 的球员 + 历史最高身价 ≥ €40M 的球员，全部拉取最新身价历史后按「加权平均身价」降序取前 100；并列按巅峰身价高者优先、再按姓名。",
+        "2. 加权平均身价（核心指标）：按持续时间加权 = Σ(每条估值 × 该估值持续天数) / 总天数。起点为第一条有效身价记录日期，现役至数据生成日，退役至退役日期；每条估值持续到下一次更新，最后一条持续至终点。",
+        "3. 巅峰身价：该球员历史最高估值，并标注达到该估值的日期；「巅峰身价排名」为榜内排名。",
+        "4. 当前身价：现役球员最新估值；退役球员为空。当前身价排名在榜单内现役球员中计算。",
         "5. 每年身价：取每年最后一次估值，当年无新估值则沿用上一次，退役后留空。",
         "6. 口径提示：德转估值属于评估值；身价记录约始于 2004 年，2004 年前退役或度过巅峰的球员不在覆盖范围。",
     ]
@@ -151,13 +151,15 @@ def main():
         est_rows.append((pid, v, int(round(v * infl_factor(y)))))
     raw_sorted = sorted(est_rows, key=lambda x: (-x[1], x[0]))
     adj_sorted = sorted(est_rows, key=lambda x: (-x[2], x[0]))
+    wa_sorted = [pid for _, pid in base.build_wa_candidates(EXTENDED_TOP_N)]
 
     pool = set(t1_order) | set(t3_order)
     pool |= {x[0] for x in raw_sorted[:EXTENDED_TOP_N]}
     pool |= {x[0] for x in adj_sorted[:EXTENDED_TOP_N]}
+    pool |= set(wa_sorted)
     pool |= {pid for pid in hist_cache if pid in pc}
     pool = sorted(pool, key=lambda p: int(p))
-    print(f"Search pool: {len(pool)} players (top {EXTENDED_TOP_N} raw + top {EXTENDED_TOP_N} adjusted + top100s)")
+    print(f"Search pool: {len(pool)} players (top {EXTENDED_TOP_N} raw + adjusted + weighted avg + top100s)")
 
     # fetch missing player records / histories / club names
     pc = base.fetch_player_records(pool)
@@ -235,7 +237,7 @@ def main():
         if pid in t3_by_id:
             w = t3_by_id[pid]
             entry["ranks"]["t3"] = int(w["通胀巅峰排名"])
-            entry["inOriginal"] = w["原Top100"]
+            entry["inOriginal"] = w["巅峰Top100"]
             entry["t3WeightedRankAdj"] = int(w["调整后加权排名"])
             entry["t3WeightedRankRaw"] = int(w["原始加权排名"])
             entry["t3CurrentRank"] = w["当前身价排名"]
@@ -258,7 +260,7 @@ def main():
         if pid not in players:
             raise RuntimeError(f"t3 player missing from computed pool: {pid}")
 
-    t1_threshold = min(players[p]["peakRaw"] for p in t1_order)
+    t1_threshold = min(players[p]["weightedAvg"] for p in t1_order)
     t3_threshold = min(players[p]["peakAdj"] for p in t3_order)
 
     payload = {
@@ -271,12 +273,12 @@ def main():
             "t1": {
                 "id": "t1",
                 "label": "表1",
-                "name": "原始巅峰 Top100",
-                "tagline": "以未调整的巅峰身价入选，按生涯时间加权平均身价排名",
-                "description": "原始口径：按德转未通胀调整的巅峰身价选出前 100，并以逐条身价按持续天数加权的均值进行排名。",
+                "name": "加权平均 Top100",
+                "tagline": "按生涯时间加权平均身价选出前 100，并以其排名",
+                "description": "加权平均口径：以每条身价乘以持续天数的生涯均值选出 Top100，原始欧元计价，未做通胀调整。",
                 "scoreLabel": "加权平均身价",
                 "peakLabel": "巅峰身价",
-                "rankLabel": "加权排名",
+                "rankLabel": "加权平均排名",
                 "years": [int(y) for y in sorted({int(y) for p in t1_order for y in players[p]["yearly"]})],
                 "playerIds": t1_order,
                 "notes": notes1,
